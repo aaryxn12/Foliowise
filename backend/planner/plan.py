@@ -125,7 +125,9 @@ def retirement_target(plan_input: PlanInput) -> GoalTarget:
 
 def without_gold(allocation: Allocation) -> Allocation:
     """The same allocation with gold's share moved to debt (the safer home)."""
-    return Allocation(equity=allocation.equity, debt=allocation.debt + allocation.gold, gold=0.0)
+    return Allocation(
+        equity=allocation.equity, debt=allocation.debt + allocation.gold, gold=0.0
+    )
 
 
 def without_equity_categories(split: EquitySplit, excluded: list[str]) -> EquitySplit:
@@ -404,10 +406,14 @@ def build_plan(
 
     # 2. What each goal costs, and how each is invested.
     retirement = retirement_target(plan_input)
-    retirement_mix = goal_mix(risk.bucket, retirement.years_away, exclude_gold=exclude_gold)
+    retirement_mix = goal_mix(
+        risk.bucket, retirement.years_away, exclude_gold=exclude_gold
+    )
     big_goal = big_goal_target(plan_input.big_goal) if plan_input.big_goal else None
     big_goal_mix = (
-        goal_mix(risk.bucket, big_goal.years_away, exclude_gold=exclude_gold) if big_goal else None
+        goal_mix(risk.bucket, big_goal.years_away, exclude_gold=exclude_gold)
+        if big_goal
+        else None
     )
 
     # 3. Existing savings by type, then the lumpsum: the big goal first.

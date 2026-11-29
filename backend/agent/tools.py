@@ -10,6 +10,7 @@ import json
 from functools import cache
 from typing import Annotated
 
+import pandas as pd
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.prebuilt import InjectedState
@@ -17,17 +18,32 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError
 
 from agent.state import AgentState
-from agent.summaries import change_summary, levers_summary, plan_summary
+from agent.summaries import (
+    CATEGORY_LABELS,
+    change_summary,
+    comparison_summary,
+    fund_summary,
+    levers_summary,
+    plan_summary,
+)
 from planner.inputs import ExcludableCategory, RiskCap
 from planner.history import apply_change, compare, last_change, undo
+from planner.fund_lookup import find_funds, short_fund_name
 from planner.levers import shortfall_levers
-from planner.plan import FundPick, load_fund_picks
+from planner.plan import METRICS_FILE, FundPick, load_fund_picks
+from planner.scoring import score_funds
 
 
 @cache
 def fund_picks() -> dict[str, list[FundPick]]:
     """The scored fund shortlist, read from disk once and then reused."""
     return load_fund_picks()
+
+
+@cache
+def scored_funds():
+    """Every fund in the universe with its scores, read from disk once."""
+    return score_funds(pd.read_csv(METRICS_FILE))
 
 
 def to_json(data) -> str:
@@ -38,14 +54,24 @@ def to_json(data) -> str:
 class WhatIfChanges(BaseModel):
     """The form answers a what-if may change. Leave out anything not mentioned."""
 
-    retirement_age: int | None = Field(None, description="Age at which to retire, e.g. 55")
+    retirement_age: int | None = Field(
+        None, description="Age at which to retire, e.g. 55"
+    )
     retirement_monthly_expense: float | None = Field(
         None, description="Monthly spending in retirement, in today's rupees"
     )
-    monthly_sip_budget: float | None = Field(None, description="Rupees the user can invest each month")
-    lumpsum: float | None = Field(None, description="One-time amount available to invest today")
-    big_goal_cost_today: float | None = Field(None, description="Cost of the big goal in today's rupees")
-    big_goal_years_away: int | None = Field(None, description="Years until the big goal")
+    monthly_sip_budget: float | None = Field(
+        None, description="Rupees the user can invest each month"
+    )
+    lumpsum: float | None = Field(
+        None, description="One-time amount available to invest today"
+    )
+    big_goal_cost_today: float | None = Field(
+        None, description="Cost of the big goal in today's rupees"
+    )
+    big_goal_years_away: int | None = Field(
+        None, description="Years until the big goal"
+    )
     excluded_categories: list[ExcludableCategory] | None = Field(
         None,
         description="The full list of fund categories to leave out after the change "
@@ -84,7 +110,9 @@ def show_plan(state: Annotated[AgentState, InjectedState]) -> str:
 @tool
 def try_what_if(
     changes: WhatIfChanges,
-    reason: Annotated[str, "Short description of the change, e.g. 'Retire at 55 instead of 50'"],
+    reason: Annotated[
+        str, "Short description of the change, e.g. 'Retire at 55 instead of 50'"
+    ],
     state: Annotated[AgentState, InjectedState],
     tool_call_id: Annotated[str, InjectedToolCallId],
 ) -> Command:
@@ -99,7 +127,9 @@ def try_what_if(
     except (ValidationError, ValueError) as error:
         # Report the problem to the LLM instead of crashing; the plan is unchanged.
         message = f"Change not applied: {error}"
-        return Command(update={"messages": [ToolMessage(message, tool_call_id=tool_call_id)]})
+        return Command(
+            update={"messages": [ToolMessage(message, tool_call_id=tool_call_id)]}
+        )
     result = to_json(
         change_summary(
             reason,
@@ -139,7 +169,9 @@ def undo_last_change(
         new_history = undo(history)
     except ValueError:
         message = "Nothing to undo: this is the original plan."
-        return Command(update={"messages": [ToolMessage(message, tool_call_id=tool_call_id)]})
+        return Command(
+            update={"messages": [ToolMessage(message, tool_call_id=tool_call_id)]}
+        )
     summary = change_summary(
         f"Undid '{history.current.reason}'; back to '{new_history.current.reason}'",
         compare(history.current.plan, new_history.current.plan),
@@ -155,4 +187,72 @@ def undo_last_change(
     )
 
 
-TOOLS = [show_plan, try_what_if, suggest_fixes, undo_last_change]
+def look_up_one(name: str) -> pd.Series | str:
+    """The single fund matching `name`, or a JSON message when there are 0 or several."""
+    found = find_funds(scored_funds(), name)
+    if found.empty:
+        return to_json(
+            {
+                "message": f"No fund matching '{name}' in FolioWise's list of direct-plan funds."
+            }
+        )
+    if len(found) > 1:
+        return to_json(
+            {
+                "message": f"Several funds match '{name}'; ask the user which one they mean.",
+                "matches": [
+                    f"{short_fund_name(row['scheme_name'])} ({CATEGORY_LABELS[row['category']]})"
+                    for _, row in found.iterrows()
+                ],
+            }
+        )
+    return found.iloc[0]
+
+
+@tool
+def fund_details(
+    name: Annotated[
+        str,
+        "The fund's name as the user wrote it, e.g. 'parag parikh' or 'hdfc mid cap'",
+    ],
+    state: Annotated[AgentState, InjectedState],
+) -> str:
+    """Look up one mutual fund from FolioWise's list by name: its category, rank in
+    the category, score and what it is made of, 5-year return, volatility, Sharpe
+    ratio, worst fall, expense ratio, whether it is in the user's plan, and the best
+    alternatives. Use it for "tell me about X" and "why this fund?". To compare two
+    funds, use compare_funds. It has no fund manager, strategy, holdings, exit load
+    or minimum SIP."""
+    fund = look_up_one(name)
+    if isinstance(fund, str):  # no match, or several: the message says which
+        return fund
+    plan = state["history"].current.plan
+    return to_json(fund_summary(fund, scored_funds(), plan))
+
+
+@tool
+def compare_funds(
+    first: Annotated[str, "One fund's name as the user wrote it"],
+    second: Annotated[str, "The other fund's name"],
+    state: Annotated[AgentState, InjectedState],
+) -> str:
+    """Compare two funds metric by metric (overall score, consistency, 5-year return,
+    Sharpe ratio, worst fall, volatility, expense ratio). Each row already says which
+    fund is better, so use those verdicts as given. Use it for "why not X?", "X or Y?"
+    and any question comparing two funds."""
+    funds = [look_up_one(first), look_up_one(second)]
+    for fund in funds:
+        if isinstance(fund, str):
+            return fund
+    plan = state["history"].current.plan
+    return to_json(comparison_summary(funds[0], funds[1], scored_funds(), plan))
+
+
+TOOLS = [
+    show_plan,
+    try_what_if,
+    suggest_fixes,
+    undo_last_change,
+    fund_details,
+    compare_funds,
+]

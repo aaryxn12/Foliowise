@@ -1,6 +1,6 @@
 """The agent as a graph: the LLM node and the tools node, looping until it answers.
 
-    START -> agent -> (asked for a tool?) -> tools -> agent -> ... -> END
+START -> agent -> (asked for a tool?) -> tools -> agent -> ... -> END
 """
 
 from langchain_core.messages import SystemMessage

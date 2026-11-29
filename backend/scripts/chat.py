@@ -19,10 +19,15 @@ THREAD = {"configurable": {"thread_id": "terminal-chat"}}  # one saved conversat
 
 def main() -> None:
     graph = build_graph()
-    notes = input("Anything else we should know? (Enter to skip)\nYou: ").strip()
+    print(
+        'Form question: "Anything else we should know?" (goals or preferences, e.g. "no gold")'
+    )
+    notes = input("Notes (press Enter to skip): ").strip()
     rules = extract_rules(notes)
     form = apply_rules(priya(notes=notes), rules)
-    print(f"  [rules] exclude: {rules.excluded_categories or 'none'}, risk ceiling: {rules.max_risk or 'none'}")
+    print(
+        f"  [rules] exclude: {rules.excluded_categories or 'none'}, risk ceiling: {rules.max_risk or 'none'}"
+    )
     if rules.not_supported:
         print(f"  [rules] noted but not applied: {rules.not_supported}")
     first_turn = True
@@ -47,7 +52,11 @@ def main() -> None:
 
 def new_messages(messages: list, text: str) -> list:
     """The messages added in this turn: everything after the user's latest message."""
-    last_user = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage) and m.content == text)
+    last_user = max(
+        i
+        for i, m in enumerate(messages)
+        if isinstance(m, HumanMessage) and m.content == text
+    )
     return messages[last_user + 1 :]
 
 

@@ -12,13 +12,13 @@ Estimates are focused hours. Status key: `[x]` done, `[ ]` to do.
 | 3 | Fund data and screening | Done | 0 |
 | 4 | Plan builder (form in, full plan out) | Done | 0 |
 | 5 | Agent (LangGraph) | Done (DynamoDB saver moves to 9) | 0 |
-| 6 | Fund Q&A (tool, no RAG) | Not started | 1 |
+| 6 | Fund Q&A (tools, no RAG) | Done | 0 |
 | 7 | Evals | Not started | 4 |
 | 8 | API (FastAPI) | Not started | 3 |
 | 9 | AWS deploy (CDK) and CI/CD | Not started | 6 |
 | 10 | Frontend (Angular) | Not started | 8 |
 | 11 | Launch polish | Not started | 3 |
-| | **Total remaining** | | **~25** |
+| | **Total remaining** | | **~24** |
 
 ---
 
@@ -79,14 +79,18 @@ Turn the CFA policy tables into config plus code that applies them.
 - Terminal chat for manual checks: `python -m scripts.chat` (Priya's sample form)
 - Lessons from the first chats: the LLM invented "instead of 55" and mislabelled a future cost as today's; fixed by giving tools every fact with clear names, not by prompt wording. Tuples came back as lists after a checkpoint save/load; fixed in the dataclasses.
 
-## 6. Fund Q&A (tool, no RAG)
+## 6. Fund Q&A (tools, no RAG)
 Decision 2026-11-28: no RAG. Fund questions are mostly about our own structured data
 (scores, fees, returns, drawdown, alternatives), where a tool is exact and needs no new
 infrastructure. Qualitative facts (fund manager, strategy, exit load, minimum SIP) live in
 monthly factsheets; RAG over them would cost ~3-4 hours, monthly upkeep and an embedding
 service, so the agent points users to the fund's factsheet instead.
-- [ ] `fund_details` tool: a fund's category, metrics, score breakdown, rank and alternatives (by name, fuzzy match)
-- [ ] Prompt rule: qualitative fund questions -> say it isn't in the data and suggest the fund's factsheet; never answer from memory
+- [x] Fund lookup `planner/fund_lookup.py`: loose names ("paraag parik", "hdfc mid") matched word by word (prefix or 0.8 similarity; 0.75 let "golf" match "gold"); several matches -> the agent asks which; rank in category
+- [x] `fund_details` tool: report card (rank, score and its four parts, metrics, place in the user's plan, alternatives); for a fund outside the plan it also carries the comparison with the plan's fund in that category
+- [x] `compare_funds` tool: metric by metric with the winner decided in Python (`better_fund`, direction per metric), "where each fund is better" for both sides, and "can the user switch: no"
+- [x] Prompt rules: compare with the tools' verdicts; factsheet-only facts (manager, strategy, holdings, exit load, min SIP) -> "FolioWise doesn't have that", never from memory; only offer what the tools can do
+- Lessons: the LLM skipped compare_funds and guessed comparisons (twice claiming Parag Parikh had the better Sharpe and worst fall; HDFC had both). Prompt rules made the right call more likely, not certain; the robust fix was making every plausible tool path return the verdicts. Rules extraction crashed on a Groq tool-call error: switched to method="json_schema" and made extraction degrade instead of crash.
+- Eval cases collected for milestone 7: "why not HDFC Flexi Cap?" (must mention both sides, no swap offer); "tell me about HDFC" out of context (must ask which); "who manages X?" (no name); numbers copied exactly (no "≈ 18.6%").
 
 ## 7. Evals
 - [ ] Small reusable eval harness (reused in projects 2 and 3)
