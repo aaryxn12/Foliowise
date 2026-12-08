@@ -7,7 +7,13 @@ Run from the backend folder (needs GROQ_API_KEY in backend/.env):
 from pathlib import Path
 
 from evals.agent_target import run_agent
-from evals.checks import called, called_no_tools, mentions, mentions_any
+from evals.checks import (
+    called,
+    called_no_tools,
+    mentions,
+    mentions_any,
+    numbers_from_tools,
+)
 from evals.harness import Case, print_report, run_suite, save_report
 
 RESULTS = Path(__file__).parent / "results"
@@ -20,6 +26,7 @@ CASES = [
         {
             "called show_plan": called("show_plan"),
             "total SIP exact (₹79,059)": mentions("₹79,059"),
+            "every ₹ came from a tool": numbers_from_tools(),
         },
         tags=("routing", "numbers"),
     ),
@@ -30,6 +37,7 @@ CASES = [
             "called try_what_if": called("try_what_if"),
             "new retirement SIP exact (₹33,038)": mentions("₹33,038"),
             "says the old age, 50": mentions("50"),
+            "every ₹ came from a tool": numbers_from_tools(),
         },
         tags=("routing", "numbers"),
     ),

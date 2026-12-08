@@ -1,9 +1,43 @@
 """Reusable checks on an AgentRun. Each returns a function the harness calls per run."""
 
+import re
+
 from evals.agent_target import AgentRun
 from evals.harness import Check, CheckResult
 
 CURLY_TO_STRAIGHT = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
+RUPEE_PATTERN = re.compile(r"₹(\d+(?:,\d+)*(?:\.\d+)?)(?:\s?(Cr|L|k|K)\b)?")
+UNITS = {None: 1, "k": 1_000, "K": 1_000, "L": 100_000, "Cr": 10_000_000}
+CONTEXT_CHARS = 25
+
+
+def rupee_amounts(text: str) -> dict[int, str]:
+    """Every ₹ amount in `text`, as {value in rupees: the text around it}.
+
+    Compares by value, so "₹20 L", "₹20.00 L" and "₹20.00\u202fL" are one amount,
+    and "₹90 k" matches "₹90,000" but "₹79 k" does not match "₹79,059".
+    """
+    amounts: dict[int, str] = {}
+    for match in RUPEE_PATTERN.finditer(text):
+        number, unit = match.groups()
+        value = round(float(number.replace(",", "")) * UNITS[unit])
+        around = text[
+            max(match.start() - CONTEXT_CHARS, 0) : match.end() + CONTEXT_CHARS
+        ]
+        amounts.setdefault(value, " ".join(around.split()))
+    return amounts
+
+
+def numbers_from_tools() -> Check:
+    """Every ₹ amount in the answer also appears in some tool output."""
+
+    def check(run: AgentRun) -> CheckResult:
+        said = rupee_amounts(run.answer)
+        available = rupee_amounts("\n".join(run.tool_outputs))
+        invented = [said[value] for value in sorted(said.keys() - available.keys())]
+        return CheckResult(passed=not invented, detail=f"invented {invented}")
+
+    return check
 
 
 def normalise(text: str) -> str:
