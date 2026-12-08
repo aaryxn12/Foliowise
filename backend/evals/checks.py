@@ -55,6 +55,37 @@ def called(tool: str) -> Check:
     return check
 
 
+def called_one_of(*tools: str) -> Check:
+    """The agent called at least one of `tools`: for questions with more than one right route."""
+
+    def check(run: AgentRun) -> CheckResult:
+        names = [name for name, _ in run.tool_calls]
+        return CheckResult(
+            any(tool in names for tool in tools), f"called {names or 'no tools'}"
+        )
+
+    return check
+
+
+def called_with(tool: str, *, within: str | None = None, **expected: object) -> Check:
+    """Some call to `tool` passed at least these arguments (others may be there too).
+
+    `within` looks inside one argument instead, e.g. within="changes" for try_what_if,
+    whose arguments arrive as {"changes": {...}, "reason": "..."}.
+    """
+
+    def check(run: AgentRun) -> CheckResult:
+        calls = [args for name, args in run.tool_calls if name == tool]
+        if within is not None:
+            calls = [args.get(within) or {} for args in calls]
+        matched = any(
+            all(args.get(key) == value for key, value in expected.items()) for args in calls
+        )
+        return CheckResult(matched, f"{tool} args {calls or 'not called'}")
+
+    return check
+
+
 def called_no_tools() -> Check:
     """The agent answered without calling any tool."""
 
