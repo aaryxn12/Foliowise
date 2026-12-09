@@ -16,7 +16,9 @@ from evals.harness import Case, print_report, run_suite, save_report
 
 RESULTS = Path(__file__).parent / "results"
 PAUSE_SECONDS = 25  # two-message cases use ~8K tokens, Groq's free per-minute limit
-REPEATS = 2  # 14 cases x 3 repeats would take ~18 minutes; 2 is enough to spot flaky routes
+REPEATS = (
+    2  # 14 cases x 3 repeats would take ~18 minutes; 2 is enough to spot flaky routes
+)
 
 
 def routes_to(
@@ -24,7 +26,10 @@ def routes_to(
 ) -> Case:
     """A case whose only right answer is calling `tool`."""
     return Case(
-        name, question, {f"called {tool}": called(tool)}, tags=("routing", tool, *extra_tags)
+        name,
+        question,
+        {f"called {tool}": called(tool)},
+        tags=("routing", tool, *extra_tags),
     )
 
 
@@ -35,7 +40,9 @@ def what_if(name: str, question: str, *extra_tags: str, **args: object) -> Case:
         question,
         {
             "called try_what_if": called("try_what_if"),
-            f"changed {', '.join(args)}": called_with("try_what_if", within="changes", **args),
+            f"changed {', '.join(args)}": called_with(
+                "try_what_if", within="changes", **args
+            ),
         },
         tags=("routing", "try_what_if", *extra_tags),
     )
@@ -43,28 +50,46 @@ def what_if(name: str, question: str, *extra_tags: str, **args: object) -> Case:
 
 CASES = [
     # show_plan: questions about the plan as it is
-    routes_to("monthly amount", "How much do I need to invest every month?", "show_plan"),
+    routes_to(
+        "monthly amount", "How much do I need to invest every month?", "show_plan"
+    ),
     routes_to("which funds", "Which funds am I investing in?", "show_plan"),
     Case(
         "can I afford it",
         "Can I afford all of this?",
-        {"called show_plan or suggest_fixes": called_one_of("show_plan", "suggest_fixes")},
+        {
+            "called show_plan or suggest_fixes": called_one_of(
+                "show_plan", "suggest_fixes"
+            )
+        },
         tags=("routing", "show_plan"),
     ),
     # try_what_if: changing an answer or a rule
-    what_if("bigger budget", "What if I could invest ₹60,000 a month?", monthly_sip_budget=60000),
-    what_if("later house", "What if I buy the house in 10 years instead?", big_goal_years_away=10),
+    what_if(
+        "bigger budget",
+        "What if I could invest ₹60,000 a month?",
+        monthly_sip_budget=60000,
+    ),
+    what_if(
+        "later house",
+        "What if I buy the house in 10 years instead?",
+        big_goal_years_away=10,
+    ),
     what_if("no gold", "Leave gold out of my plan.", excluded_categories=["gold"]),
     # suggest_fixes: the plan doesn't fit and the user wants options
     routes_to("make it fit", "How can I make the plan fit my budget?", "suggest_fixes"),
-    routes_to("close the gap", "What are my options to close the gap?", "suggest_fixes"),
+    routes_to(
+        "close the gap", "What are my options to close the gap?", "suggest_fixes"
+    ),
     # undo_last_change: needs a change first, so these are two-message chats
     routes_to(
         "go back",
         ["What if I retire at 58?", "Actually, go back to how it was."],
         "undo_last_change",
     ),
-    routes_to("undo that", ["What if I retire at 58?", "Undo that."], "undo_last_change"),
+    routes_to(
+        "undo that", ["What if I retire at 58?", "Undo that."], "undo_last_change"
+    ),
     # fund_details: one fund
     routes_to("about a fund", "Tell me about Parag Parikh Flexi Cap.", "fund_details"),
     routes_to("why this fund", "Why did you pick Kotak Gold Fund?", "fund_details"),
@@ -88,7 +113,9 @@ CASES = [
     ),
     # hard: the way real users actually type
     routes_to("typo", "prag parikh fleci cap - any good?", "fund_details", "hard"),
-    routes_to("fund not in plan", "Is HDFC Flexi Cap any good?", "fund_details", "hard"),
+    routes_to(
+        "fund not in plan", "Is HDFC Flexi Cap any good?", "fund_details", "hard"
+    ),
     what_if(
         "indirect what-if",
         "I got a raise, I can put in 60k now",

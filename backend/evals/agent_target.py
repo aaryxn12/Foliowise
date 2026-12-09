@@ -19,6 +19,7 @@ class AgentRun:
     answer: str
     tool_calls: list[tuple[str, dict]]  # (tool name, arguments), in order
     tool_outputs: list[str]  # what each tool returned, as the LLM saw it
+    question: str = ""  # the last message sent, for checks that need it (the judge)
 
 
 def run_agent(messages: str | list[str], form: PlanInput | None = None) -> AgentRun:
@@ -50,6 +51,7 @@ def run_agent(messages: str | list[str], form: PlanInput | None = None) -> Agent
         tool_outputs=[
             message.content for message in last_turn if isinstance(message, ToolMessage)
         ],
+        question=messages[-1],
     )
 
 

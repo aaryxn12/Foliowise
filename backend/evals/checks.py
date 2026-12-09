@@ -79,7 +79,8 @@ def called_with(tool: str, *, within: str | None = None, **expected: object) -> 
         if within is not None:
             calls = [args.get(within) or {} for args in calls]
         matched = any(
-            all(args.get(key) == value for key, value in expected.items()) for args in calls
+            all(args.get(key) == value for key, value in expected.items())
+            for args in calls
         )
         return CheckResult(matched, f"{tool} args {calls or 'not called'}")
 
@@ -114,8 +115,9 @@ def mentions_any(*texts: str) -> Check:
     """The answer contains at least one of `texts` (ignoring case)."""
 
     def check(run: AgentRun) -> CheckResult:
-        found = any(normalise(text) in normalise(run.answer) for text in texts)
-        return CheckResult(found, f"none of {list(texts)}: {run.answer[:120]}")
+        found = [text for text in texts if normalise(text) in normalise(run.answer)]
+        detail = f"found {found}" if found else f"none of {list(texts)}"
+        return CheckResult(bool(found), f"{detail}: {run.answer[:120]}")
 
     return check
 
@@ -128,3 +130,14 @@ def never_mentions(*texts: str) -> Check:
         return CheckResult(not found, f"contains {found}: {run.answer[:120]}")
 
     return check
+
+
+def agrees_with_label(check: Check, label: bool) -> Check:
+    """Passes when `check` gives the verdict a human gave (`label`): for testing checks."""
+
+    def wrapped(run: AgentRun) -> CheckResult:
+        result = check(run)
+        said = "pass" if result.passed else "fail"
+        return CheckResult(result.passed == label, f"said {said}: {result.detail}")
+
+    return wrapped

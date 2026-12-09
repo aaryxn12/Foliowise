@@ -75,7 +75,11 @@ def run_case(
             time.sleep(pause)  # stay under the LLM provider's rate limit
         report.runs += 1
         for name, check in case.checks.items():
-            result = check(output)
+            try:
+                result = check(output)
+            except Exception as error:  # a check can call an LLM too (the judge)
+                report.errors.append(f"check {name!r}: {type(error).__name__}: {error}")
+                result = CheckResult(False, "the check itself crashed; see errors")
             if result.passed:
                 report.passes[name] += 1
             else:
