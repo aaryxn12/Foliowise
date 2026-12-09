@@ -132,6 +132,18 @@ def never_mentions(*texts: str) -> Check:
     return check
 
 
+
+def got_comparison_verdicts() -> Check:
+    """Some tool (compare_funds, or fund_details for a fund outside the plan) returned
+    the "where_each_fund_is_better" verdicts, so the agent had facts to compare with."""
+
+    def check(run: AgentRun) -> CheckResult:
+        found = any("where_each_fund_is_better" in output for output in run.tool_outputs)
+        names = [name for name, _ in run.tool_calls]
+        return CheckResult(found, f"called {names or 'no tools'}")
+
+    return check
+
 def agrees_with_label(check: Check, label: bool) -> Check:
     """Passes when `check` gives the verdict a human gave (`label`): for testing checks."""
 

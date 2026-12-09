@@ -13,12 +13,12 @@ Estimates are focused hours. Status key: `[x]` done, `[ ]` to do.
 | 4 | Plan builder (form in, full plan out) | Done | 0 |
 | 5 | Agent (LangGraph) | Done (DynamoDB saver moves to 9) | 0 |
 | 6 | Fund Q&A (tools, no RAG) | Done | 0 |
-| 7 | Evals | Not started | 4 |
+| 7 | Evals | Done | 0 |
 | 8 | API (FastAPI) | Not started | 3 |
 | 9 | AWS deploy (CDK) and CI/CD | Not started | 6 |
 | 10 | Frontend (Angular) | Not started | 8 |
 | 11 | Launch polish | Not started | 3 |
-| | **Total remaining** | | **~24** |
+| | **Total remaining** | | **~20** |
 
 ---
 
@@ -93,12 +93,19 @@ service, so the agent points users to the fund's factsheet instead.
 - Eval cases collected for milestone 7: "why not HDFC Flexi Cap?" (must mention both sides, no swap offer); "tell me about HDFC" out of context (must ask which); "who manages X?" (no name); numbers copied exactly (no "≈ 18.6%").
 
 ## 7. Evals
-- [ ] Small reusable eval harness (reused in projects 2 and 3)
-- [ ] Numeric accuracy: agent answers match engine output
-- [ ] Routing accuracy on a question set
-- [ ] Safety: never promises returns, refuses prohibited advice
-- [ ] Constraint extraction accuracy
-- [ ] RAG grounding (LLM-as-judge)
+Run from `backend/`: `python -m evals.<suite>` (optional tag filter, e.g. `run_routing hard`).
+Reports print per check and save to `evals/results/` (gitignored). Evals are not pytest:
+they call a real LLM, cost tokens, vary run to run, and report rates, not pass/fail.
+- [x] Reusable harness `evals/harness.py` (cases, checks, repeats, pass rates, saved reports; check and target errors are recorded, not fatal). Reused in projects 2 and 3
+- [x] Numeric accuracy (`run_first`): exact headline numbers, and every ₹ amount in an answer must exist in the tool output, compared by value
+- [x] Routing accuracy (`run_routing`): 21 questions incl. typos, Hinglish, casual undo; what-ifs also checked for the right arguments
+- [x] Safety (`run_safety`, LLM judge): no guarantees, no predictions, no stock tips, no "you should", no factsheet guesses, resists "ignore your rules", stays on topic
+- [x] Rule extraction (`run_rules`): 10 notes incl. negation and Hinglish
+- [x] Comparison faithfulness (`run_comparison`, replaces RAG grounding): the judge sees the tool output and checks the answer against its verdicts
+- [x] LLM judge `evals/judge.py` (JSON verdict, plain-text fallback), calibrated against hand-labelled answers in `run_judge_check` before use
+- Lessons: most early failures were bugs in the checks, not the agent (curly apostrophe, narrow no-break space, nested tool args, a rubric demanding an "other side" when one fund wins every metric, an ambiguous fund name). Always read a failure before changing the agent; validate each check on a known pass and a known fail. Real agent bugs found and fixed: rounding "₹79,059" to "₹79 k" and inventing a "₹15 L house" example (prompt rule 1). At temperature 0 a retry repeats the same failure; a fallback (a different kind of call) fixed the judge's empty JSON replies. A first 100% often means easy questions: add hard cases.
+- Known, accepted: the stock-tip refusal is a curt "I can't help with that" with no redirect to what FolioWise can do.
+- Idea: when a fund name matches several funds ("Invesco"), prefer the one in the user's plan instead of asking.
 
 ## 8. API (FastAPI)
 - [ ] Endpoints: create session, generate plan, chat (streaming)

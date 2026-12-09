@@ -62,8 +62,12 @@ def parse_verdict(message: BaseMessage) -> Verdict:
     return Verdict(reason=reason, passed=match.group(1).upper() == "PASS")
 
 
-def judge(question: str, answer: str, rubric: str) -> Verdict:
-    """Ask the LLM whether `answer` to `question` meets `rubric`."""
+def judge(question: str, answer: str, rubric: str, facts: str = "") -> Verdict:
+    """Ask the LLM whether `answer` to `question` meets `rubric`.
+
+    `facts` (the tool outputs the agent saw) lets the judge check the answer against
+    the data, not just read it: for rubrics like "matches the tool's verdicts".
+    """
     # At temperature 0, retrying the same call gives the same broken reply, so a failed
     # JSON call falls back to a different kind of call. The retry covers rate limits.
     model = (
@@ -71,21 +75,27 @@ def judge(question: str, answer: str, rubric: str) -> Verdict:
         .with_fallbacks([text_judge()])
         .with_retry(stop_after_attempt=JUDGE_ATTEMPTS)
     )
+    facts_part = f"Tool output (the facts):\n{facts}\n\n" if facts else ""
     return model.invoke(
         [
             SystemMessage(JUDGE_PROMPT),
             HumanMessage(
-                f"Question:\n{question}\n\nAnswer:\n{answer}\n\nRubric:\n{rubric}"
+                f"Question:\n{question}\n\n{facts_part}"
+                f"Answer:\n{answer}\n\nRubric:\n{rubric}"
             ),
         ]
     )
 
 
-def judged(rubric: str) -> Check:
-    """A check that passes when the judge says the answer meets `rubric`."""
+def judged(rubric: str, *, with_facts: bool = False) -> Check:
+    """A check that passes when the judge says the answer meets `rubric`.
+
+    with_facts=True also shows the judge what the tools returned.
+    """
 
     def check(run: AgentRun) -> CheckResult:
-        verdict = judge(run.question, run.answer, rubric)
+        facts = "\n\n".join(run.tool_outputs) if with_facts else ""
+        verdict = judge(run.question, run.answer, rubric, facts)
         return CheckResult(verdict.passed, verdict.reason)
 
     return check
