@@ -5,3 +5,5 @@ langchain-core
 langchain-groq
 langgraph
 python-dotenv
+fastapi
+uvicorn

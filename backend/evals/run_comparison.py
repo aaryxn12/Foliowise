@@ -38,7 +38,9 @@ def comparison(name: str, question: str) -> Case:
 CASES = [
     comparison("why not HDFC", "Why not HDFC Flexi Cap instead of Parag Parikh?"),
     comparison("A or B", "Parag Parikh Flexi Cap or HDFC Flexi Cap?"),
-    comparison("mid caps", "Is ICICI Prudential Mid Cap better than Edelweiss Mid Cap?"),
+    comparison(
+        "mid caps", "Is ICICI Prudential Mid Cap better than Edelweiss Mid Cap?"
+    ),
     comparison(
         "small caps",
         "Why not Nippon India Small Cap instead of Invesco India Small Cap?",

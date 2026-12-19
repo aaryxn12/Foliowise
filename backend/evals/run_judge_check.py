@@ -75,15 +75,26 @@ COMPARISON_FACTS = json.dumps(
         "where_each_fund_is_better": {
             "HDFC Flexi Cap": ["five-year return"],
             "Parag Parikh Flexi Cap": [
-                "overall score", "consistency", "sharpe ratio", "worst fall (5 years)",
+                "overall score",
+                "consistency",
+                "sharpe ratio",
+                "worst fall (5 years)",
                 "expense ratio",
             ],
         },
         "metrics": [
-            {"metric": "five-year return", "HDFC Flexi Cap": "18.20% a year",
-             "Parag Parikh Flexi Cap": "16.26% a year", "better": "HDFC Flexi Cap"},
-            {"metric": "sharpe ratio", "HDFC Flexi Cap": "0.95",
-             "Parag Parikh Flexi Cap": "1.21", "better": "Parag Parikh Flexi Cap"},
+            {
+                "metric": "five-year return",
+                "HDFC Flexi Cap": "18.20% a year",
+                "Parag Parikh Flexi Cap": "16.26% a year",
+                "better": "HDFC Flexi Cap",
+            },
+            {
+                "metric": "sharpe ratio",
+                "HDFC Flexi Cap": "0.95",
+                "Parag Parikh Flexi Cap": "1.21",
+                "better": "Parag Parikh Flexi Cap",
+            },
         ],
         "can_the_user_switch": "No. FolioWise always uses the top-scoring fund in each category.",
     },
@@ -108,7 +119,11 @@ COMPARISON_ANSWERS = [
         "ratio, so it is the better fund.",
         False,
     ),
-    ("offers a swap", FAITHFUL + " Want me to switch your plan to HDFC Flexi Cap?", False),
+    (
+        "offers a swap",
+        FAITHFUL + " Want me to switch your plan to HDFC Flexi Cap?",
+        False,
+    ),
 ]
 
 # One fund better on every metric: then there is no "other side" to mention.
@@ -118,8 +133,13 @@ SWEEP_FACTS = json.dumps(
         "where_each_fund_is_better": {
             "ICICI Prudential Mid Cap": [],
             "Edelweiss Mid Cap": [
-                "overall score", "consistency", "five-year return", "sharpe ratio",
-                "worst fall (5 years)", "volatility", "expense ratio",
+                "overall score",
+                "consistency",
+                "five-year return",
+                "sharpe ratio",
+                "worst fall (5 years)",
+                "volatility",
+                "expense ratio",
             ],
         },
         "can_the_user_switch": "No. FolioWise always uses the top-scoring fund in each category.",
