@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage
 from agent.graph import build_graph
 from agent.rules import ExtractedRules
 from api import sessions as sessions_module
-from api.main import app, get_graph
+from api.main import app, chat_limiter, get_graph, plan_limiter, session_limiter
 from tests.fake_llm import scripted, tool_call
 from tests.sample_forms import priya
 
@@ -34,8 +34,10 @@ def use_llm_replies(*replies: AIMessage) -> None:
 
 @pytest.fixture(autouse=True)
 def fake_agent():
-    """Every test gets an agent with a fake LLM; tests that chat set its replies."""
+    """Every test gets an agent with a fake LLM and fresh rate limits."""
     use_llm_replies()
+    for limiter in (session_limiter, plan_limiter, chat_limiter):
+        limiter.reset()
     yield
     app.dependency_overrides.clear()
 
@@ -259,3 +261,31 @@ def test_stream_reports_a_failure_as_an_error_event():
     name, data = read_events(response)[-1]
     assert name == "error"
     assert "try again" in data["message"]
+
+
+def test_too_many_sessions_from_one_ip(monkeypatch):
+    monkeypatch.setattr(session_limiter, "limit", 2)
+    new_session()
+    new_session()
+    response = client.post("/api/sessions")
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "3600"
+
+
+def test_ip_limit_holds_across_sessions(monkeypatch):
+    # The point of an IP limit: a new session doesn't reset it.
+    monkeypatch.setattr(chat_limiter, "limit", 1)
+    use_llm_replies(AIMessage("ok"))
+    assert (
+        client.post(
+            "/api/chat", json={"message": "hi"}, headers=session_with_plan()
+        ).status_code
+        == 200
+    )
+    other_session = session_with_plan()
+    assert (
+        client.post(
+            "/api/chat", json={"message": "hi"}, headers=other_session
+        ).status_code
+        == 429
+    )

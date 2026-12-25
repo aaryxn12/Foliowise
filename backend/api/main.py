@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from agent.graph import build_graph
 from agent.rules import ExtractedRules, apply_rules, extract_rules
 from agent.tools import fund_picks
+from api.rate_limit import HOUR, MINUTE, RateLimiter, limited
 from api.sessions import MAX_TURNS, current_session, sessions
 from planner.history import start_history
 from planner.inputs import PlanInput
@@ -32,6 +33,11 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="FolioWise API")
 
 MAX_MESSAGE_CHARS = 1_000  # a chat message longer than this is refused (422)
+
+# Per-IP limits on the endpoints that create sessions or call the LLM.
+session_limiter = RateLimiter(limit=10, window=HOUR)
+plan_limiter = RateLimiter(limit=20, window=HOUR)
+chat_limiter = RateLimiter(limit=20, window=MINUTE)
 
 
 @cache
@@ -86,13 +92,17 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/sessions", status_code=status.HTTP_201_CREATED)
+@app.post(
+    "/api/sessions",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[limited(session_limiter)],
+)
 def create_session() -> SessionCreated:
     """Start an anonymous session. No login: the ID itself is the key to the plan."""
     return SessionCreated(session_id=sessions.create())
 
 
-@app.post("/api/plans")
+@app.post("/api/plans", dependencies=[limited(plan_limiter)])
 def create_plan(form: PlanInput, session_id: SessionId, graph: Graph) -> PlanResponse:
     """Build a plan from the form and save it in the session, ready for the chat.
 
@@ -146,7 +156,7 @@ def turn_result(state: dict, before: int) -> ChatResponse:
     )
 
 
-@app.post("/api/chat")
+@app.post("/api/chat", dependencies=[limited(chat_limiter)])
 def chat(request: ChatRequest, session_id: SessionId, graph: Graph) -> ChatResponse:
     """Send one message to the agent about this session's plan; get the whole reply."""
     config, before = start_turn(session_id, graph)
@@ -163,7 +173,7 @@ def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-@app.post("/api/chat/stream")
+@app.post("/api/chat/stream", dependencies=[limited(chat_limiter)])
 def chat_stream(
     request: ChatRequest, session_id: SessionId, graph: Graph
 ) -> StreamingResponse:
