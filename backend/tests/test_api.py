@@ -1,14 +1,19 @@
 """The web API, called the way the frontend will call it (no server needed).
 
-FastAPI's TestClient sends real HTTP requests to the app in memory. The LLM is
-never called: an empty notes box skips it, and one test swaps extract_rules out.
+FastAPI's TestClient sends real HTTP requests to the app in memory. The LLM is never
+called: an empty notes box skips rule extraction, one test swaps extract_rules out,
+and the chat tests give the agent a scripted fake LLM through dependency_overrides.
 """
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 
+from agent.graph import build_graph
 from agent.rules import ExtractedRules
-from api.main import app
+from api import sessions as sessions_module
+from api.main import app, get_graph
+from tests.fake_llm import scripted, tool_call
 from tests.sample_forms import priya
 
 client = TestClient(app)
@@ -19,14 +24,52 @@ def priya_json(**changes) -> dict:
     return priya(**changes).model_dump(mode="json")
 
 
+def use_llm_replies(*replies: AIMessage) -> None:
+    """Give the API an agent whose LLM answers with `replies`, in order."""
+    graph = build_graph(model=scripted(*replies))
+    app.dependency_overrides[get_graph] = lambda: graph
+
+
+@pytest.fixture(autouse=True)
+def fake_agent():
+    """Every test gets an agent with a fake LLM; tests that chat set its replies."""
+    use_llm_replies()
+    yield
+    app.dependency_overrides.clear()
+
+
+def new_session() -> dict:
+    """Headers for a fresh session."""
+    response = client.post("/api/sessions")
+    assert response.status_code == 201
+    return {"X-Session-Id": response.json()["session_id"]}
+
+
+def session_with_plan(**changes) -> dict:
+    """Headers for a session that already has Priya's plan."""
+    headers = new_session()
+    assert client.post("/api/plans", json=priya_json(**changes), headers=headers).status_code == 200
+    return headers
+
+
+def retirement_sip(plan: dict) -> float:
+    return next(g for g in plan["goals"] if g["target"]["name"] == "retirement")["funding"][
+        "monthly_sip"
+    ]
+
+
 def test_health():
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
+def test_sessions_are_unique():
+    assert new_session() != new_session()
+
+
 def test_create_plan_returns_priyas_plan():
-    response = client.post("/api/plans", json=priya_json())
+    response = client.post("/api/plans", json=priya_json(), headers=new_session())
     assert response.status_code == 200
     body = response.json()
     assert body["plan"]["affordability"]["sip_needed"] == pytest.approx(79_059, abs=1)
@@ -37,10 +80,16 @@ def test_create_plan_returns_priyas_plan():
     assert body["rules"]["excluded_categories"] == []
 
 
+def test_plan_needs_a_session():
+    assert client.post("/api/plans", json=priya_json()).status_code == 422  # no header
+    unknown = {"X-Session-Id": "made-up-id"}
+    assert client.post("/api/plans", json=priya_json(), headers=unknown).status_code == 404
+
+
 def test_invalid_form_gets_422_naming_the_field():
     form = priya_json()
     form["retirement_age"] = 20  # younger than she is now
-    response = client.post("/api/plans", json=form)
+    response = client.post("/api/plans", json=form, headers=new_session())
     assert response.status_code == 422
     assert "retirement_age" in response.text
 
@@ -48,7 +97,7 @@ def test_invalid_form_gets_422_naming_the_field():
 def test_unknown_field_is_rejected():
     form = priya_json()
     form["retirment_age"] = 55  # a typo must not be silently ignored
-    response = client.post("/api/plans", json=form)
+    response = client.post("/api/plans", json=form, headers=new_session())
     assert response.status_code == 422
 
 
@@ -58,7 +107,9 @@ def test_rules_from_notes_are_applied(monkeypatch):
         "api.main.extract_rules",
         lambda notes: ExtractedRules(excluded_categories=["gold"]),
     )
-    response = client.post("/api/plans", json=priya_json(notes="no gold please"))
+    response = client.post(
+        "/api/plans", json=priya_json(notes="no gold please"), headers=new_session()
+    )
     assert response.status_code == 200
     body = response.json()
     assert body["rules"]["excluded_categories"] == ["gold"]
@@ -68,3 +119,56 @@ def test_rules_from_notes_are_applied(monkeypatch):
         for fund in goal["sip_funds"] + goal["lumpsum_funds"]
     }
     assert "gold" not in categories
+
+
+def test_chat_before_plan_is_refused():
+    response = client.post("/api/chat", json={"message": "hi"}, headers=new_session())
+    assert response.status_code == 409
+
+
+def test_chat_answers_about_the_sessions_plan():
+    use_llm_replies(AIMessage("Your plan needs ₹79,059 a month."))
+    headers = session_with_plan()
+    response = client.post("/api/chat", json={"message": "Show my plan"}, headers=headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reply"] == "Your plan needs ₹79,059 a month."
+    assert body["tool_calls"] == []
+    assert body["plan"]["affordability"]["sip_needed"] == pytest.approx(79_059, abs=1)
+
+
+def test_what_if_changes_the_returned_plan():
+    use_llm_replies(
+        tool_call("try_what_if", changes={"retirement_age": 58}, reason="Retire at 58"),
+        AIMessage("Retiring at 58 lowers your retirement SIP to ₹33,038."),
+    )
+    headers = session_with_plan()
+    response = client.post(
+        "/api/chat", json={"message": "What if I retire at 58?"}, headers=headers
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tool_calls"] == ["try_what_if"]
+    assert retirement_sip(body["plan"]) == pytest.approx(33_038, abs=1)
+
+
+def test_empty_message_is_refused():
+    response = client.post("/api/chat", json={"message": ""}, headers=session_with_plan())
+    assert response.status_code == 422
+
+
+def test_message_limit(monkeypatch):
+    monkeypatch.setattr("api.main.MAX_TURNS", 1)
+    use_llm_replies(AIMessage("First answer."), AIMessage("Second answer."))
+    headers = session_with_plan()
+    assert client.post("/api/chat", json={"message": "one"}, headers=headers).status_code == 200
+    assert client.post("/api/chat", json={"message": "two"}, headers=headers).status_code == 429
+
+
+def test_sessions_do_not_share_plans():
+    use_llm_replies(AIMessage("ok"), AIMessage("ok"))
+    priyas = session_with_plan()
+    later_retiree = session_with_plan(retirement_age=60)
+    first = client.post("/api/chat", json={"message": "plan?"}, headers=priyas).json()
+    second = client.post("/api/chat", json={"message": "plan?"}, headers=later_retiree).json()
+    assert retirement_sip(first["plan"]) != retirement_sip(second["plan"])

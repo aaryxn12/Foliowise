@@ -3,6 +3,7 @@
 START -> agent -> (asked for a tool?) -> tools -> agent -> ... -> END
 """
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import SystemMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
@@ -45,9 +46,12 @@ def default_checkpointer() -> InMemorySaver:
     return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=SAVED_TYPES))
 
 
-def build_graph(checkpointer: BaseCheckpointSaver | None = None):
-    """The compiled agent. `checkpointer` saves each chat's state between messages."""
-    model = chat_model().bind_tools(TOOLS)  # the LLM now knows each tool's schema
+def build_graph(
+    checkpointer: BaseCheckpointSaver | None = None, model: BaseChatModel | None = None
+):
+    """The compiled agent. `checkpointer` saves each chat's state between messages;
+    `model` defaults to chat_model() (tests pass a scripted fake instead)."""
+    model = (model or chat_model()).bind_tools(TOOLS)  # the LLM knows each tool's schema
 
     def agent(state: AgentState) -> dict:
         """Ask the LLM what to do next: answer, or call one or more tools."""
