@@ -51,7 +51,9 @@ def build_graph(
 ):
     """The compiled agent. `checkpointer` saves each chat's state between messages;
     `model` defaults to chat_model() (tests pass a scripted fake instead)."""
-    model = (model or chat_model()).bind_tools(TOOLS)  # the LLM knows each tool's schema
+    model = (model or chat_model()).bind_tools(
+        TOOLS
+    )  # the LLM knows each tool's schema
 
     def agent(state: AgentState) -> dict:
         """Ask the LLM what to do next: answer, or call one or more tools."""

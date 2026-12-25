@@ -6,13 +6,17 @@ then open http://127.0.0.1:8000/docs to try every endpoint in the browser.
 
 The flow: POST /api/sessions once, then send its ID in the X-Session-Id header to
 POST /api/plans (build and save the plan) and POST /api/chat (talk about that plan).
+POST /api/chat/stream is the same chat, sent back piece by piece as Server-Sent Events.
 """
 
+import json
+import logging
 from functools import cache
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, status
-from langchain_core.messages import AIMessage, HumanMessage
+from fastapi.responses import StreamingResponse
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from pydantic import BaseModel, Field
 
 from agent.graph import build_graph
@@ -22,6 +26,8 @@ from api.sessions import MAX_TURNS, current_session, sessions
 from planner.history import start_history
 from planner.inputs import PlanInput
 from planner.plan import Plan
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="FolioWise API")
 
@@ -102,9 +108,13 @@ def create_plan(form: PlanInput, session_id: SessionId, graph: Graph) -> PlanRes
     return PlanResponse(plan=history.current.plan, rules=rules)
 
 
-@app.post("/api/chat")
-def chat(request: ChatRequest, session_id: SessionId, graph: Graph) -> ChatResponse:
-    """Send one message to the agent about this session's plan."""
+def start_turn(session_id: str, graph) -> tuple[dict, int]:
+    """The checks before a chat turn, shared by both chat endpoints.
+
+    Raises 409 if the session has no plan yet and 429 at the message limit, then
+    counts the turn. Returns the session's LangGraph config and how many messages
+    were already saved, so the caller can tell this turn's messages apart.
+    """
     config = thread(session_id)
     saved = graph.get_state(config).values
     if "history" not in saved:
@@ -113,12 +123,15 @@ def chat(request: ChatRequest, session_id: SessionId, graph: Graph) -> ChatRespo
     session = sessions.get(session_id)
     if session.turns >= MAX_TURNS:
         raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS, "This session has reached its message limit"
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "This session has reached its message limit",
         )
     session.turns += 1
+    return config, len(saved.get("messages", []))
 
-    before = len(saved.get("messages", []))
-    state = graph.invoke({"messages": [HumanMessage(request.message)]}, config)
+
+def turn_result(state: dict, before: int) -> ChatResponse:
+    """The reply, tool names and current plan from the state after a turn."""
     new_messages = state["messages"][before:]
     tool_calls = [
         call["name"]
@@ -130,4 +143,64 @@ def chat(request: ChatRequest, session_id: SessionId, graph: Graph) -> ChatRespo
         reply=new_messages[-1].content,
         tool_calls=tool_calls,
         plan=state["history"].current.plan,
+    )
+
+
+@app.post("/api/chat")
+def chat(request: ChatRequest, session_id: SessionId, graph: Graph) -> ChatResponse:
+    """Send one message to the agent about this session's plan; get the whole reply."""
+    config, before = start_turn(session_id, graph)
+    state = graph.invoke({"messages": [HumanMessage(request.message)]}, config)
+    return turn_result(state, before)
+
+
+def sse(event: str, data: dict) -> str:
+    """One Server-Sent Event: a named event with a JSON payload.
+
+    The format is plain text: an "event:" line, a "data:" line, then a blank line
+    that ends the event, e.g. 'event: token\ndata: {"text": "Hi"}\n\n'.
+    """
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/chat/stream")
+def chat_stream(
+    request: ChatRequest, session_id: SessionId, graph: Graph
+) -> StreamingResponse:
+    """The same chat turn, streamed as Server-Sent Events while the agent works:
+    "tool" when it calls a tool, "token" for each piece of its answer, then "done"
+    with the same body /api/chat returns (reply, tool_calls, plan), or "error".
+
+    The 409 / 429 checks run before the stream starts, so they still get proper
+    status codes; once streaming has begun the status is already 200, so a failure
+    can only be reported as an "error" event.
+    """
+    config, before = start_turn(session_id, graph)
+
+    def events():
+        try:
+            for chunk, metadata in graph.stream(
+                {"messages": [HumanMessage(request.message)]},
+                config,
+                stream_mode="messages",
+            ):
+                if metadata.get("langgraph_node") != "agent" or not isinstance(
+                    chunk, AIMessageChunk
+                ):
+                    continue  # tool results aren't shown in the chat
+                for call in chunk.tool_call_chunks:
+                    if call.get("name"):
+                        yield sse("tool", {"name": call["name"]})
+                if chunk.content:
+                    yield sse("token", {"text": chunk.content})
+            state = graph.get_state(config).values
+            yield sse("done", turn_result(state, before).model_dump(mode="json"))
+        except Exception:  # the status is already 200: report it in the stream
+            logger.exception("Chat stream failed")
+            yield sse("error", {"message": "Something went wrong. Please try again."})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
