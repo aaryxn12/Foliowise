@@ -1,0 +1,7 @@
+{
+  "app": "npx tsx bin/foliowise.ts",
+  "watch": { "include": ["bin/**", "lib/**"] },
+  "context": {
+    "@aws-cdk/core:checkSecretUsage": true
+  }
+}

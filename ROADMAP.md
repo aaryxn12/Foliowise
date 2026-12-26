@@ -14,11 +14,11 @@ Estimates are focused hours. Status key: `[x]` done, `[ ]` to do.
 | 5 | Agent (LangGraph) | Done (DynamoDB saver moves to 9) | 0 |
 | 6 | Fund Q&A (tools, no RAG) | Done | 0 |
 | 7 | Evals | Done | 0 |
-| 8 | API (FastAPI) | In progress | 1.5 |
+| 8 | API (FastAPI) | Done | 0 |
 | 9 | AWS deploy (CDK) and CI/CD | Not started | 6 |
 | 10 | Frontend (Angular) | Not started | 8 |
 | 11 | Launch polish | Not started | 3 |
-| | **Total remaining** | | **~18.5** |
+| | **Total remaining** | | **~17** |
 
 ---
 
@@ -110,17 +110,20 @@ they call a real LLM, cost tokens, vary run to run, and report rates, not pass/f
 ## 8. API (FastAPI)
 Run from `backend/`: `python -m uvicorn api.main:app --reload`, then http://127.0.0.1:8000/docs.
 - [x] Endpoints: `POST /api/sessions`, `POST /api/plans` (builds the plan and saves it in the session), `POST /api/chat` (agent reply, tool names, and the plan after any change)
-- [ ] Chat streaming (reply word by word)
+- [x] Chat streaming: `POST /api/chat/stream`, Server-Sent Events (`tool`, `token`, then `done` with the plan, or `error`); 409/429 checks run before the stream starts
 - [x] Pydantic request/response models shared with the plan builder (PlanInput in, Plan dataclasses out)
 - [x] Anonymous session ID: created by the server (random UUID), sent in the X-Session-Id header, never in the URL; it is the LangGraph thread_id
 - [x] Max turns per session (30, checked before the LLM call)
-- [ ] Per-IP rate limit
+- [x] Per-IP rate limit (`api/rate_limit.py`, sliding window): 10 sessions/hour, 20 plans/hour, 20 chat messages/minute; layers: session cap -> IP limit -> budget cap
 - [x] Tests: 13 API tests with a scripted fake LLM via `dependency_overrides`; LangSmith tracing off in tests
-- [ ] Dockerfile with Lambda Web Adapter; runs locally with uvicorn
+- [x] Dockerfile with Lambda Web Adapter (response streaming, readiness check on /api/health), non-root user, allow-listed COPY; runs locally with `docker run --rm -p 8000:8000 --env-file ../.env foliowise-api` (.env is in the repo root)
+- Lessons: files written through Claude's device connection are owner-only (rw-------); the non-root container user couldn't read them (fixed with `chmod -R a+rX /app`), the same failure Lambda would have hit. `.dockerignore` names match only at the top level without `**/`. A live streamed what-if had every number right but explained it backwards ("fewer years to save"): add years-to-save and years-in-retirement before -> after to the what-if output, and an eval that judges explanations (milestone 11).
 - Notes for milestone 10: risk levels go out as numbers (2) not names ("moderate"); fund alternatives repeat per goal (large response). Known gap: the turn counter isn't atomic (fine in memory; DynamoDB can increment atomically).
 
 ## 9. AWS deploy (CDK) and CI/CD
-- [ ] Spike: hello-world FastAPI streaming through CloudFront → Lambda Function URL (do early)
+- [x] Spike (2026-12-26): the real API image on Lambda (arm64, 1 GB) with a RESPONSE_STREAM Function URL, deployed by CDK (`infra/`, stack `FoliowiseApi`, ap-south-1); Groq key from SSM SecureString `/foliowise/groq-api-key` read at runtime; LangSmith tracing off on AWS. SSE chat streamed end to end from AWS. Still in-memory sessions (step 2) and a public URL (step 3)
+- [ ] DynamoDB: sessions, rate-limit counts and LangGraph checkpoints shared by every Lambda copy, with TTL
+- [ ] Rate limiter keys on the real client IP (behind the Web Adapter and CloudFront, request.client.host is not the user)
 - [ ] CDK stacks: S3 + CloudFront (OAC, SPA CloudFront Function), Lambda container, DynamoDB with TTL
 - [ ] EventBridge nightly data refresh Lambda
 - [ ] Budget alarm, rate limiting (WAF or DynamoDB counter), reserved concurrency

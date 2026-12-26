@@ -1,0 +1,16 @@
+# Keep the build context small and secrets out of the image.
+# The Dockerfile copies only what the server needs; this stops the rest from
+# even being sent to Docker (the .venv alone is hundreds of MB).
+# A bare name matches only at the top level; **/ matches in every folder.
+.env
+.venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.ruff_cache/
+**/.DS_Store
+tests/
+evals/
+scripts/
+data/nav/
+data/ter/
