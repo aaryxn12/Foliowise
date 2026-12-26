@@ -1,7 +1,13 @@
 """The agent as a graph: the LLM node and the tools node, looping until it answers.
 
 START -> agent -> (asked for a tool?) -> tools -> agent -> ... -> END
+
+Chats are saved by a checkpointer: in memory on your Mac and in tests, DynamoDB on
+AWS (when the CHECKPOINT_TABLE setting names a table), so every Lambda copy can
+continue any conversation.
 """
+
+import os
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import SystemMessage
@@ -41,9 +47,46 @@ SAVED_TYPES = [
 ]
 
 
-def default_checkpointer() -> InMemorySaver:
-    """Chats saved in memory (lost on restart); DynamoDB replaces this in milestone 9."""
-    return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=SAVED_TYPES))
+CHECKPOINT_TABLE = "CHECKPOINT_TABLE"  # settings set by the CDK stack
+CHECKPOINT_BUCKET = "CHECKPOINT_BUCKET"
+CHECKPOINT_TTL_SECONDS = 30 * 24 * 60 * 60  # saved chats are deleted after 30 days
+
+
+def saved_types_serializer() -> JsonPlusSerializer:
+    """Serializer that only rebuilds LangChain's types and the SAVED_TYPES above."""
+    return JsonPlusSerializer(allowed_msgpack_modules=SAVED_TYPES)
+
+
+def default_checkpointer() -> BaseCheckpointSaver:
+    """DynamoDB on AWS (CHECKPOINT_TABLE is set), memory everywhere else."""
+    table = os.environ.get(CHECKPOINT_TABLE)
+    if not table:
+        return InMemorySaver(serde=saved_types_serializer())
+    return dynamodb_checkpointer(table, os.environ.get(CHECKPOINT_BUCKET))
+
+
+def dynamodb_checkpointer(table: str, bucket: str | None) -> BaseCheckpointSaver:
+    """AWS's LangGraph checkpointer, with our allow-list, compression and S3 offload.
+
+    A DynamoDB item can't exceed 400 KB, and a long session (20 plan versions plus
+    the chat) can approach that. Compression shrinks the repetitive plan JSON a lot;
+    anything still over ~350 KB is stored in S3, with a pointer in DynamoDB.
+    """
+    from langgraph_checkpoint_aws import DynamoDBSaver
+
+    saver = DynamoDBSaver(
+        table_name=table,
+        ttl_seconds=CHECKPOINT_TTL_SECONDS,
+        enable_checkpoint_compression=True,
+        s3_offload_config={"bucket_name": bucket} if bucket else None,
+    )
+    # DynamoDBSaver doesn't take a serializer, and its default rebuilds any type.
+    # Swap in ours (the saver and its internal serializer share this reference);
+    # tests/test_dynamodb.py checks a full plan still round-trips through it.
+    serde = saved_types_serializer()
+    saver.serde = serde
+    saver.serializer.serde = serde
+    return saver
 
 
 def build_graph(

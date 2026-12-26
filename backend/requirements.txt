@@ -8,3 +8,4 @@ python-dotenv
 fastapi
 uvicorn
 boto3
+langgraph-checkpoint-aws

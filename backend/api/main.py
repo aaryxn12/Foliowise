@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from agent.graph import build_graph
 from agent.rules import ExtractedRules, apply_rules, extract_rules
 from agent.tools import fund_picks
-from api.rate_limit import HOUR, MINUTE, RateLimiter, limited
+from api.rate_limit import HOUR, MINUTE, limited, make_limiter
 from api.sessions import MAX_TURNS, current_session, sessions
 from planner.history import start_history
 from planner.inputs import PlanInput
@@ -35,9 +35,9 @@ app = FastAPI(title="FolioWise API")
 MAX_MESSAGE_CHARS = 1_000  # a chat message longer than this is refused (422)
 
 # Per-IP limits on the endpoints that create sessions or call the LLM.
-session_limiter = RateLimiter(limit=10, window=HOUR)
-plan_limiter = RateLimiter(limit=20, window=HOUR)
-chat_limiter = RateLimiter(limit=20, window=MINUTE)
+session_limiter = make_limiter("sessions", limit=10, window=HOUR)
+plan_limiter = make_limiter("plans", limit=20, window=HOUR)
+chat_limiter = make_limiter("chat", limit=20, window=MINUTE)
 
 
 @cache
@@ -130,13 +130,11 @@ def start_turn(session_id: str, graph) -> tuple[dict, int]:
     if "history" not in saved:
         raise HTTPException(status.HTTP_409_CONFLICT, "Build a plan first")
 
-    session = sessions.get(session_id)
-    if session.turns >= MAX_TURNS:
+    if not sessions.add_turn(session_id, MAX_TURNS):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "This session has reached its message limit",
         )
-    session.turns += 1
     return config, len(saved.get("messages", []))
 
 

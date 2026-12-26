@@ -122,7 +122,7 @@ Run from `backend/`: `python -m uvicorn api.main:app --reload`, then http://127.
 
 ## 9. AWS deploy (CDK) and CI/CD
 - [x] Spike (2026-12-26): the real API image on Lambda (arm64, 1 GB) with a RESPONSE_STREAM Function URL, deployed by CDK (`infra/`, stack `FoliowiseApi`, ap-south-1); Groq key from SSM SecureString `/foliowise/groq-api-key` read at runtime; LangSmith tracing off on AWS. SSE chat streamed end to end from AWS. Still in-memory sessions (step 2) and a public URL (step 3)
-- [ ] DynamoDB: sessions, rate-limit counts and LangGraph checkpoints shared by every Lambda copy, with TTL
+- [x] DynamoDB (2026-12-26): app table (sessions with atomic conditional turn counts, fixed-window rate-limit counters) and checkpoint table (AWS `DynamoDBSaver`, compression on, S3 offload bucket, 30-day TTL, our SAVED_TYPES serializer swapped in). In-memory versions kept for local and tests (`typing.Protocol`, chosen by env var). 8 moto tests. Verified live: a chat continued on a fresh Lambda copy. Measured: 20-version history is 217 KB plain, 6 KB compressed (DynamoDB item limit 400 KB). Trade-off: fixed windows allow a 2x burst at a boundary; `grantReadWriteData` is resource-scoped but broader than the actions used
 - [ ] Rate limiter keys on the real client IP (behind the Web Adapter and CloudFront, request.client.host is not the user)
 - [ ] CDK stacks: S3 + CloudFront (OAC, SPA CloudFront Function), Lambda container, DynamoDB with TTL
 - [ ] EventBridge nightly data refresh Lambda
